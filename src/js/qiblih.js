@@ -71,7 +71,12 @@ function drawLine(d) {
 
   const vector = geodesic.geom.geodesic.inverse(B.getLatLng(), A.getLatLng());
   const {declination} = Geomag.field(B.getLatLng().lat, B.getLatLng().lng);
-  info.update(geodesic.statistics, magBearing(vector.initialBearing.toFixed(0), declination));
+  info.update(
+    geodesic.statistics,
+    magBearing(vector.initialBearing.toFixed(0), declination),
+    vector.initialBearing.toFixed(0),
+    declination
+  );
 
   // update the geodesic line when the B marker is dragged
   // also update the bearing and Geomag calculation
@@ -79,7 +84,12 @@ function drawLine(d) {
     geodesic.setLatLngs([A.getLatLng(), e.latlng])
     const vector = geodesic.geom.geodesic.inverse(e.latlng, A.getLatLng());
     const {declination} = Geomag.field(e.latlng.lat, e.latlng.lng);
-    info.update(geodesic.statistics, magBearing(vector.initialBearing.toFixed(0), declination));
+    info.update(
+      geodesic.statistics,
+      magBearing(vector.initialBearing.toFixed(0), declination),
+      vector.initialBearing.toFixed(0),
+      declination
+    );
   });
 }
 
@@ -122,13 +132,15 @@ info.onAdd = function (/* map */) {
   return this._div;
 };
 
-info.update = function (stats, bearing) {
+info.update = function (stats, bearing, trueBearing, declination) {
   this._div.innerHTML = `<h4>Distance</h4>${stats
     ? (stats.totalDistance > 10000)
       ? `${(stats.totalDistance / 1000).toFixed(0)} km`
       : `${(stats.totalDistance).toFixed(0)} m`
     : 'invalid'
-  }<br/> <br/> <h4>Magnetic Bearing</h4>${bearing ? `${bearing}°` : 'invalid'}`;
+  }<br/> <br/> <h4>Magnetic Bearing</h4>${bearing !== undefined ? `${bearing}°` : 'invalid'}
+    <br/> <br/> <h4>True Bearing</h4>${trueBearing !== undefined ? `${trueBearing}°` : 'invalid'}
+    <br/> <br/> <h4>Magnetic Declination</h4>${Number.isFinite(declination) ? `${declination.toFixed(1)}°` : 'invalid'}`;
 };
 info.addTo(map);
 
