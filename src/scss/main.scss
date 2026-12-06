@@ -40,7 +40,14 @@ body {
     border: solid 1px #7a736b
 }
 
+.map-layout {
+    position: relative;
+}
+
 .info {
+    width: calc(100% - 2rem);
+    max-width: 40rem;
+    margin: 0.75rem auto 0;
     padding: 6px 8px;
     font: 14px/16px Arial, Helvetica, sans-serif;
     background: white;
@@ -48,11 +55,33 @@ body {
     box-shadow: 0 0 15px rgba(0,0,0,0.2);
     border-radius: 5px;
 }
-.info h4 {
-    padding-right: 5px;
-    margin: 0 0 5px;
-    font-size: 1.0rem;
+
+.info-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+}
+
+.info-item h4 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
     font-weight: bold;
+}
+
+.info-item p {
+    margin: 0;
+}
+
+@media (min-width: 768px) {
+    .info {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        z-index: 1000;
+        width: 21rem;
+        max-width: calc(100% - 20px);
+        margin: 0;
+    }
 }
 
 .blockquote {

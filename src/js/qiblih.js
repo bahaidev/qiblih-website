@@ -124,25 +124,30 @@ map.on('locationfound', onLocationFound);
 map.on('locationerror', onLocationError);
 map.locate({setView: true, maxZoom: 16});
 
-const info = L.control();
-
-info.onAdd = function (/* map */) {
-  this._div = L.DomUtil.create('div', 'info');
-  this.update();
-  return this._div;
+const info = {
+  _div: document.querySelector('#map-info')
 };
+L.DomEvent.disableClickPropagation(info._div);
+L.DomEvent.disableScrollPropagation(info._div);
 
 info.update = function (stats, bearing, trueBearing, declination) {
-  this._div.innerHTML = `<h4>Distance</h4>${stats
+  const distance = stats
     ? (stats.totalDistance > 10000)
-      ? `${(stats.totalDistance / 1000).toFixed(0)} km`
+      ? `${(stats.totalDistance / 1000).toFixed(0)} km / ${(stats.totalDistance / 1609.344).toFixed(0)} mi`
       : `${(stats.totalDistance).toFixed(0)} m`
-    : 'invalid'
-  }<br/> <br/> <h4>Magnetic Bearing</h4>${bearing !== undefined ? `${bearing}°` : 'invalid'}
-    <br/> <br/> <h4>True Bearing</h4>${trueBearing !== undefined ? `${trueBearing}°` : 'invalid'}
-    <br/> <br/> <h4>Magnetic Declination</h4>${Number.isFinite(declination) ? `${declination.toFixed(1)}°` : 'invalid'}`;
+    : 'invalid';
+  const magneticBearing = bearing !== undefined ? `${bearing}°` : 'invalid';
+  const displayedTrueBearing = trueBearing !== undefined ? `${trueBearing}°` : 'invalid';
+  const magneticDeclination = Number.isFinite(declination) ? `${declination.toFixed(1)}°` : 'invalid';
+
+  this._div.innerHTML = `<div class="info-grid">
+    <div class="info-item"><h4>Distance</h4><p>${distance}</p></div>
+    <div class="info-item"><h4>Magnetic Bearing</h4><p>${magneticBearing}</p></div>
+    <div class="info-item"><h4>True Bearing</h4><p>${displayedTrueBearing}</p></div>
+    <div class="info-item"><h4>Magnetic Declination</h4><p>${magneticDeclination}</p></div>
+  </div>`;
 };
-info.addTo(map);
+info.update();
 
 
 // on mobile hide menu on click
