@@ -71,10 +71,11 @@ function drawLine(d) {
 
   const vector = geodesic.geom.geodesic.inverse(B.getLatLng(), A.getLatLng());
   const {declination} = Geomag.field(B.getLatLng().lat, B.getLatLng().lng);
+  const trueBearing = Number.isFinite(vector.initialBearing) ? vector.initialBearing.toFixed(0) : undefined;
   info.update(
     geodesic.statistics,
-    magBearing(vector.initialBearing.toFixed(0), declination),
-    vector.initialBearing.toFixed(0),
+    magBearing(vector.initialBearing, declination),
+    trueBearing,
     declination
   );
 
@@ -84,24 +85,23 @@ function drawLine(d) {
     geodesic.setLatLngs([A.getLatLng(), e.latlng])
     const vector = geodesic.geom.geodesic.inverse(e.latlng, A.getLatLng());
     const {declination} = Geomag.field(e.latlng.lat, e.latlng.lng);
+    const trueBearing = Number.isFinite(vector.initialBearing) ? vector.initialBearing.toFixed(0) : undefined;
     info.update(
       geodesic.statistics,
-      magBearing(vector.initialBearing.toFixed(0), declination),
-      vector.initialBearing.toFixed(0),
+      magBearing(vector.initialBearing, declination),
+      trueBearing,
       declination
     );
   });
 }
 
-// Check if bearing is less than 0 or greater than 360
-function magBearing(Bearing, declination) {
-  let magBearing = Number(Bearing) + declination;
-  if (magBearing < 0) {
-    magBearing = 360 + magBearing;
-  } else if (magBearing > 360) {
-    magBearing = magBearing - 360;
+// Convert true bearing to magnetic bearing (subtract east declination, add west)
+// and normalize the rounded result to [0, 359]
+function magBearing(bearing, declination) {
+  if (!Number.isFinite(bearing) || !Number.isFinite(declination)) {
+    return undefined;
   }
-  targetBearing = Math.round(magBearing);
+  targetBearing = ((Math.round(bearing - declination) % 360) + 360) % 360;
   return targetBearing;
 }
 
@@ -220,11 +220,11 @@ function startCompass() {
 }
 
 function compHandler(e) {
-  magneticBearing = Math.round(e.webkitCompassHeading || Math.abs(e.alpha - 360));
-  const trueBearing = (360 + targetBearing - magneticBearing) % 360;
-  compassCircle.style.transform = `translate(-50%, -50%) rotate(${trueBearing}deg)`;
+  magneticBearing = Math.round(e.webkitCompassHeading ?? Math.abs(e.alpha - 360));
+  const relativeBearing = (360 + targetBearing - magneticBearing) % 360;
+  compassCircle.style.transform = `translate(-50%, -50%) rotate(${relativeBearing}deg)`;
 
-  if (trueBearing < 5 || trueBearing > 355) {
+  if (relativeBearing < 5 || relativeBearing > 355) {
     triangle.style.opacity = 1;
   } else {
     triangle.style.opacity = 0;
