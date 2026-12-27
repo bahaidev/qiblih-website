@@ -3,7 +3,7 @@ import '../scss/main.scss'
 
 // Import all of Bootstrap's JS
 import 'bootstrap'
-import {Tab} from 'bootstrap'
+import {Modal, Tab} from 'bootstrap'
 
 // Import all Leaflet related
 import * as L from 'leaflet'
@@ -22,6 +22,7 @@ const DEFAULT_LOCATION = {
 };
 const STORAGE_KEY = 'qiblih:lastLocation';
 const TAB_STORAGE_KEY = 'qiblih:activeTab';
+const CALIBRATION_DISMISSED_KEY = 'qiblih:compassCalibrationDismissed';
 
 let targetBearing = 0;
 let currentLocation = {
@@ -37,6 +38,11 @@ let userChoseTab = false;
 let pendingProgrammaticTab = null;
 let compassStarted = false;
 let compassCalibrationBound = false;
+let hasReceivedCompassReading = false;
+let calibrationForcedByLowAccuracy = false;
+let wasLowCompassAccuracy = false;
+let calibrationModalOpen = false;
+let calibrationMotion = {minBeta: null, maxBeta: null, minGamma: null, maxGamma: null};
 
 const compassLocateBtn = document.querySelector('#compass-locate-btn');
 const alertMessageEl = document.querySelector('#alertMessage');
@@ -531,7 +537,9 @@ function attachCompassListeners(eventType) {
   if (eventType === 'deviceorientationabsolute' && !compassCalibrationBound) {
     compassCalibrationBound = true;
     window.addEventListener('compassneedscalibration', function () {
-      displayAlert('Compass needs calibrating. Move your device in a figure-eight motion.', 'info');
+      hasReceivedCompassReading = true;
+      calibrationForcedByLowAccuracy = true;
+      updateCalibrationUI();
     });
   }
 }
@@ -649,11 +657,147 @@ async function initTabs(locationPromise) {
   }
 }
 
+const compassCalibrationBanner = document.querySelector('#compassCalibrationBanner');
+const openCalibrateBannerBtn = document.querySelector('#open-calibrate-banner-btn');
+const dismissCalibrateBannerBtn = document.querySelector('#dismiss-calibrate-banner-btn');
+const compassCalibrateBtn = document.querySelector('#compass-calibrate-btn');
+const compassCalibrateModalEl = document.querySelector('#compassCalibrateModal');
+const calibrationLiveStatusEl = document.querySelector('#calibrationLiveStatus');
+
+function isCalibrationDismissedThisSession() {
+  try {
+    return window.sessionStorage.getItem(CALIBRATION_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setCalibrationDismissedThisSession(dismissed) {
+  try {
+    if (dismissed) {
+      window.sessionStorage.setItem(CALIBRATION_DISMISSED_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(CALIBRATION_DISMISSED_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage errors (e.g., private browsing restrictions)
+  }
+}
+
+function updateCalibrationUI() {
+  if (compassCalibrateBtn) {
+    compassCalibrateBtn.classList.toggle('d-none', !hasReceivedCompassReading);
+  }
+  if (compassCalibrationBanner) {
+    const shouldShowBanner = hasReceivedCompassReading && (
+      calibrationForcedByLowAccuracy || !isCalibrationDismissedThisSession()
+    );
+    compassCalibrationBanner.classList.toggle('d-none', !shouldShowBanner);
+  }
+}
+
+function setCalibrationLiveStatus(message, colorClass) {
+  if (!calibrationLiveStatusEl) {
+    return;
+  }
+  calibrationLiveStatusEl.classList.remove('d-none', 'text-success', 'text-primary', 'text-warning');
+  calibrationLiveStatusEl.classList.add(colorClass);
+  calibrationLiveStatusEl.textContent = message;
+}
+
+function resetCalibrationLiveStatus() {
+  if (!calibrationLiveStatusEl) {
+    return;
+  }
+  calibrationLiveStatusEl.classList.add('d-none');
+  calibrationLiveStatusEl.classList.remove('text-success', 'text-primary', 'text-warning');
+  calibrationLiveStatusEl.textContent = '';
+}
+
+function updateCalibrationLiveStatus(e) {
+  if (!calibrationModalOpen || !calibrationLiveStatusEl) {
+    return;
+  }
+  if (typeof e.webkitCompassAccuracy === 'number' && Number.isFinite(e.webkitCompassAccuracy)) {
+    const accuracy = e.webkitCompassAccuracy;
+    if (accuracy < 0) {
+      setCalibrationLiveStatus('Accuracy: Uncalibrated — keep moving in a figure 8', 'text-warning');
+    } else if (accuracy <= 15) {
+      setCalibrationLiveStatus(`Accuracy: Good (±${Math.round(accuracy)}°)`, 'text-success');
+    } else if (accuracy <= 25) {
+      setCalibrationLiveStatus(`Accuracy: Fair (±${Math.round(accuracy)}°) — keep moving in a figure 8`, 'text-primary');
+    } else {
+      setCalibrationLiveStatus(`Accuracy: Low (±${Math.round(accuracy)}°) — keep tilting in a figure 8`, 'text-warning');
+    }
+    return;
+  }
+  if (typeof e.beta === 'number' && Number.isFinite(e.beta) && typeof e.gamma === 'number' && Number.isFinite(e.gamma)) {
+    calibrationMotion.minBeta = calibrationMotion.minBeta === null ? e.beta : Math.min(calibrationMotion.minBeta, e.beta);
+    calibrationMotion.maxBeta = calibrationMotion.maxBeta === null ? e.beta : Math.max(calibrationMotion.maxBeta, e.beta);
+    calibrationMotion.minGamma = calibrationMotion.minGamma === null ? e.gamma : Math.min(calibrationMotion.minGamma, e.gamma);
+    calibrationMotion.maxGamma = calibrationMotion.maxGamma === null ? e.gamma : Math.max(calibrationMotion.maxGamma, e.gamma);
+    const betaSpan = calibrationMotion.maxBeta - calibrationMotion.minBeta;
+    const gammaSpan = calibrationMotion.maxGamma - calibrationMotion.minGamma;
+    if (betaSpan >= 45 && gammaSpan >= 45) {
+      setCalibrationLiveStatus('Good figure-8 motion detected — tap Done when ready.', 'text-success');
+    } else if (betaSpan >= 15 || gammaSpan >= 15) {
+      setCalibrationLiveStatus('Motion detected — keep tilting in a figure 8…', 'text-primary');
+    }
+  }
+}
+
+function openCalibrationModal() {
+  if (!compassCalibrateModalEl) {
+    return;
+  }
+  calibrationMotion = {minBeta: null, maxBeta: null, minGamma: null, maxGamma: null};
+  resetCalibrationLiveStatus();
+  Modal.getOrCreateInstance(compassCalibrateModalEl).show();
+}
+
+function initCompassCalibration() {
+  if (openCalibrateBannerBtn) {
+    openCalibrateBannerBtn.addEventListener('click', openCalibrationModal);
+  }
+  if (compassCalibrateBtn) {
+    compassCalibrateBtn.addEventListener('click', openCalibrationModal);
+  }
+  if (dismissCalibrateBannerBtn) {
+    dismissCalibrateBannerBtn.addEventListener('click', () => {
+      calibrationForcedByLowAccuracy = false;
+      setCalibrationDismissedThisSession(true);
+      updateCalibrationUI();
+    });
+  }
+  if (compassCalibrateModalEl) {
+    compassCalibrateModalEl.addEventListener('shown.bs.modal', () => {
+      calibrationModalOpen = true;
+    });
+    compassCalibrateModalEl.addEventListener('hidden.bs.modal', () => {
+      calibrationModalOpen = false;
+      calibrationForcedByLowAccuracy = false;
+      setCalibrationDismissedThisSession(true);
+      updateCalibrationUI();
+    });
+  }
+}
+
 function compHandler(e) {
   const rawHeading = e.webkitCompassHeading ?? (typeof e.alpha === 'number' ? 360 - e.alpha : null);
   if (!Number.isFinite(rawHeading)) {
     return;
   }
+  hasReceivedCompassReading = true;
+  const isLowAccuracy = typeof e.webkitCompassAccuracy === 'number' && (
+    e.webkitCompassAccuracy < 0 || e.webkitCompassAccuracy > 25
+  );
+  if (isLowAccuracy && !wasLowCompassAccuracy) {
+    calibrationForcedByLowAccuracy = true;
+  }
+  wasLowCompassAccuracy = isLowAccuracy;
+  updateCalibrationUI();
+  updateCalibrationLiveStatus(e);
+
   magneticBearing = ((Math.round(rawHeading) % 360) + 360) % 360;
   const relativeBearing = (360 + targetBearing - magneticBearing) % 360;
   compassCircle.style.transform = `translate(-50%, -50%) rotate(${relativeBearing}deg)`;
@@ -675,4 +819,5 @@ function compHandler(e) {
   compassDetailsEl.innerHTML = `<p>Current Magnetic Bearing: ${magneticBearing}° ${accurangeString} <br> Intended Bearing to Bahjí: ${targetBearing}°</p>`;
 }
 
+initCompassCalibration();
 initTabs(locationInitPromise);

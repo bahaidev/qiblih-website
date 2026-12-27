@@ -158,3 +158,29 @@ body {
   transform: translate(-50%, -50%);
   //transition: transform 0.1s ease-out;
 }
+
+.compass-calibration-banner {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.calibration-graphic {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  margin: 0 auto 1rem;
+}
+
+.calibration-phone-static {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calibration-phone-animated {
+    display: none;
+  }
+
+  .calibration-phone-static {
+    display: inline;
+  }
+}
