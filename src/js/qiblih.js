@@ -663,6 +663,9 @@ const dismissCalibrateBannerBtn = document.querySelector('#dismiss-calibrate-ban
 const compassCalibrateBtn = document.querySelector('#compass-calibrate-btn');
 const compassCalibrateModalEl = document.querySelector('#compassCalibrateModal');
 const calibrationLiveStatusEl = document.querySelector('#calibrationLiveStatus');
+const figure8PathEl = document.querySelector('#figure8Path');
+const calibrationPhoneEl = document.querySelector('#calibrationPhone');
+let calibrationAnimFrame = null;
 
 function isCalibrationDismissedThisSession() {
   try {
@@ -755,6 +758,45 @@ function openCalibrationModal() {
   Modal.getOrCreateInstance(compassCalibrateModalEl).show();
 }
 
+function stopCalibrationAnimation() {
+  if (calibrationAnimFrame !== null) {
+    window.cancelAnimationFrame(calibrationAnimFrame);
+    calibrationAnimFrame = null;
+  }
+}
+
+function startCalibrationAnimation() {
+  stopCalibrationAnimation();
+  if (!figure8PathEl || !calibrationPhoneEl || typeof figure8PathEl.getTotalLength !== 'function') {
+    return;
+  }
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    calibrationPhoneEl.setAttribute('transform', 'translate(130 65) rotate(-25)');
+    return;
+  }
+  const totalLength = figure8PathEl.getTotalLength();
+  if (!totalLength) {
+    return;
+  }
+  const durationMs = 3600;
+  const startTime = performance.now();
+
+  const step = (now) => {
+    const progress = ((now - startTime) % durationMs) / durationMs;
+    const dist = progress * totalLength;
+    const pt = figure8PathEl.getPointAtLength(dist);
+    const nextPt = figure8PathEl.getPointAtLength((dist + 2) % totalLength);
+    const angleDeg = ((Math.atan2(nextPt.y - pt.y, nextPt.x - pt.x) * 180) / Math.PI) + 90;
+    calibrationPhoneEl.setAttribute(
+      'transform',
+      `translate(${pt.x.toFixed(2)} ${pt.y.toFixed(2)}) rotate(${angleDeg.toFixed(1)})`
+    );
+    calibrationAnimFrame = window.requestAnimationFrame(step);
+  };
+
+  calibrationAnimFrame = window.requestAnimationFrame(step);
+}
+
 function initCompassCalibration() {
   if (openCalibrateBannerBtn) {
     openCalibrateBannerBtn.addEventListener('click', openCalibrationModal);
@@ -772,9 +814,11 @@ function initCompassCalibration() {
   if (compassCalibrateModalEl) {
     compassCalibrateModalEl.addEventListener('shown.bs.modal', () => {
       calibrationModalOpen = true;
+      startCalibrationAnimation();
     });
     compassCalibrateModalEl.addEventListener('hidden.bs.modal', () => {
       calibrationModalOpen = false;
+      stopCalibrationAnimation();
       calibrationForcedByLowAccuracy = false;
       setCalibrationDismissedThisSession(true);
       updateCalibrationUI();

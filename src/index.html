@@ -348,18 +348,8 @@
             <!-- Directional arrows along both loops -->
             <polygon points="184,26 194,32 183,36" fill="#7a736b" />
             <polygon points="76,104 66,98 77,94" fill="#7a736b" />
-            <!-- Animated phone icon -->
-            <g class="calibration-phone-animated">
-              <rect x="-11" y="-17" width="22" height="34" rx="3.5" fill="#495057" />
-              <rect x="-8.5" y="-13.5" width="17" height="25" rx="1.5" fill="#ffffff" />
-              <circle cx="0" cy="14" r="1.4" fill="#adb5bd" />
-              <path d="M0 -8 L3.5 -3.5 H1.2 V5 H-1.2 V-3.5 H-3.5 Z" fill="#0d6efd" />
-              <animateMotion dur="3.6s" repeatCount="indefinite" rotate="auto">
-                <mpath href="#figure8Path" />
-              </animateMotion>
-            </g>
-            <!-- Static fallback for reduced motion -->
-            <g class="calibration-phone-static" transform="translate(130 65) rotate(-25)">
+            <!-- Phone icon animated via JS (compatible with iOS Safari inside modals) -->
+            <g id="calibrationPhone" transform="translate(130 65) rotate(-25)">
               <rect x="-11" y="-17" width="22" height="34" rx="3.5" fill="#495057" />
               <rect x="-8.5" y="-13.5" width="17" height="25" rx="1.5" fill="#ffffff" />
               <circle cx="0" cy="14" r="1.4" fill="#adb5bd" />

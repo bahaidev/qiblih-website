@@ -170,17 +170,3 @@ body {
   height: auto;
   margin: 0 auto 1rem;
 }
-
-.calibration-phone-static {
-  display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .calibration-phone-animated {
-    display: none;
-  }
-
-  .calibration-phone-static {
-    display: inline;
-  }
-}
