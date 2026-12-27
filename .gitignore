@@ -2,5 +2,6 @@
 node_modules
 /public
 /src/images/cropped
+/static/icons
 .env.local
 .env.*.local

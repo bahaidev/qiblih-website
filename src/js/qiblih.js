@@ -3,6 +3,7 @@ import '../scss/main.scss'
 
 // Import all of Bootstrap's JS
 import 'bootstrap'
+import {Tab} from 'bootstrap'
 
 // Import all Leaflet related
 import * as L from 'leaflet'
@@ -10,13 +11,43 @@ import 'leaflet.geodesic'
 import * as esriLeafletGeocoder from 'esri-leaflet-geocoder'
 
 import * as Geomag from 'geomag';
+import {initPwa} from './pwa.js';
+
+initPwa();
+
+const DEFAULT_LOCATION = {
+  lat: 42.074481,
+  lng: -87.684267,
+  label: 'Wilmette, IL'
+};
+const STORAGE_KEY = 'qiblih:lastLocation';
+const TAB_STORAGE_KEY = 'qiblih:activeTab';
 
 let targetBearing = 0;
+let currentLocation = {
+  source: 'default',
+  label: DEFAULT_LOCATION.label
+};
+let locationSetByUser = false;
+let lastLocateUserInitiated = false;
+let currentHomeLatLng = null;
+let currentMapZoom = 5;
+let needsMapRevealSync = false;
+let userChoseTab = false;
+let pendingProgrammaticTab = null;
+let compassStarted = false;
+let compassCalibrationBound = false;
+
+const compassLocateBtn = document.querySelector('#compass-locate-btn');
+const alertMessageEl = document.querySelector('#alertMessage');
+const compassLocationStatus = document.querySelector('#compassLocationStatus');
+let locateControlLink = null;
 
 const map = L.map('map').setView([50, -40], 3);
 L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${import.meta.env.VITE_CARTO_API_KEY}`, {
   maxZoom: 19,
   noWrap: true,
+  bounds: [[-85.0511, -180], [85.0511, 180]],
   subdomains: 'abcd',
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
 }).addTo(map);
@@ -43,11 +74,42 @@ const searchControl = esriLeafletGeocoder.geosearch({
   position: 'topleft'
 }).addTo(map);
 
+const LocateControl = L.Control.extend({
+  options: {
+    position: 'topleft'
+  },
+  onAdd() {
+    const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control leaflet-control-locate');
+    const link = L.DomUtil.create('a', 'leaflet-control-locate-btn', container);
+    link.href = '#';
+    link.setAttribute('role', 'button');
+    link.setAttribute('title', 'Use My Location');
+    link.setAttribute('aria-label', 'Use My Location');
+    link.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
+
+    L.DomEvent.disableClickPropagation(container);
+    L.DomEvent.on(link, 'click', (e) => {
+      L.DomEvent.stop(e);
+      requestLocation({userInitiated: true});
+    });
+
+    locateControlLink = link;
+    return container;
+  }
+});
+
+new LocateControl().addTo(map);
+
 searchControl.on('results', function (data) {
   for (let i = data.results.length - 1; i >= 0; i--) {
     const home = data.results[i].latlng;
+    locationSetByUser = true;
+    currentLocation = {source: 'search', label: null};
+    saveLocation(home, 'search');
+    clearAlert();
     drawLine(home);
-    map.setView(home, 19);
+    setMapLocationView(home, 19);
+    updateCompassLocationStatus();
   }
 });
 
@@ -93,6 +155,15 @@ function drawLine(d) {
       declination
     );
   });
+
+  B.on('dragend', (e) => {
+    const pos = e.target.getLatLng();
+    locationSetByUser = true;
+    currentLocation = {source: 'manual', label: null};
+    saveLocation(pos, 'manual');
+    clearAlert();
+    updateCompassLocationStatus();
+  });
 }
 
 // Convert true bearing to magnetic bearing (subtract east declination, add west)
@@ -105,24 +176,235 @@ function magBearing(bearing, declination) {
   return targetBearing;
 }
 
+function loadSavedLocation() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    const lat = Number(parsed && parsed.lat);
+    const lng = Number(parsed && parsed.lng);
+    const source = parsed && typeof parsed.source === 'string' ? parsed.source : 'manual';
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return null;
+    }
+    return {lat, lng, source};
+  } catch {
+    return null;
+  }
+}
+
+function saveLocation(latlng, source) {
+  try {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({lat: latlng.lat, lng: latlng.lng, source})
+    );
+  } catch {
+    // Ignore storage errors (e.g., private browsing or quota limits)
+  }
+}
+
+async function fetchIpLocation() {
+  if (typeof AbortController === 'undefined') {
+    return null;
+  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch('/api/geo', {
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const data = await response.json();
+    const lat = Number(data && data.lat);
+    const lng = Number(data && data.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return null;
+    }
+    const label = [data.city, data.region, data.country]
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(', ');
+    return {lat, lng, label: label || 'your area'};
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+function setLocateButtonLoading(loading) {
+  if (locateControlLink) {
+    locateControlLink.classList.toggle('is-locating', loading);
+    locateControlLink.setAttribute('aria-busy', loading ? 'true' : 'false');
+    locateControlLink.setAttribute('title', loading ? 'Locating…' : 'Use My Location');
+  }
+  if (compassLocateBtn) {
+    compassLocateBtn.disabled = loading;
+    compassLocateBtn.textContent = loading ? 'Locating…' : 'Use My Location';
+  }
+  if (alertMessageEl) {
+    alertMessageEl.querySelectorAll('.js-locate-trigger').forEach((btn) => {
+      btn.disabled = loading;
+      btn.textContent = loading ? 'Locating…' : 'Use My Location';
+    });
+  }
+}
+
+function updateCompassLocationStatus() {
+  if (!compassLocationStatus) {
+    return;
+  }
+  switch (currentLocation.source) {
+  case 'gps':
+    compassLocationStatus.textContent = 'Bearing is set from your device location.';
+    break;
+  case 'search':
+  case 'manual':
+    compassLocationStatus.textContent = 'Bearing is set from your chosen map pin.';
+    break;
+  case 'ip':
+    compassLocationStatus.textContent = `Using approximate location (IP: ${currentLocation.label}). Tap "Use My Location" or adjust the pin on the Map tab for exact bearing.`;
+    break;
+  default:
+    compassLocationStatus.textContent = `Using default location (${DEFAULT_LOCATION.label}). Tap "Use My Location" or set your pin on the Map tab for your actual bearing.`;
+    break;
+  }
+}
+
+function requestLocation({userInitiated}) {
+  if (!('geolocation' in navigator)) {
+    if (userInitiated) {
+      displayAlert('Your browser does not support device geolocation. Please search for your address or drag the marker on the map.');
+    }
+    return;
+  }
+  lastLocateUserInitiated = userInitiated;
+  if (userInitiated) {
+    setLocateButtonLoading(true);
+  }
+  map.locate({setView: true, maxZoom: 16, timeout: 10000});
+}
+
+function setMapLocationView(latlng, zoom) {
+  currentHomeLatLng = latlng;
+  currentMapZoom = zoom;
+  const mapPane = document.querySelector('#map-tab-pane');
+  const isHidden = !mapPane || !mapPane.classList.contains('active') || map.getContainer().offsetWidth === 0;
+  map.setView(latlng, zoom, {animate: !isHidden});
+  if (isHidden) {
+    needsMapRevealSync = true;
+  }
+}
+
+function loadSavedTab() {
+  try {
+    const tab = window.localStorage.getItem(TAB_STORAGE_KEY);
+    return tab === 'map' || tab === 'compass' ? tab : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveTab(tabName) {
+  if (tabName !== 'map' && tabName !== 'compass') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(TAB_STORAGE_KEY, tabName);
+  } catch {
+    // Ignore storage errors (e.g., private browsing or quota limits)
+  }
+}
+
 function onLocationFound(e) {
   const home = e.latlng;
+  setLocateButtonLoading(false);
+  locationSetByUser = true;
+  currentLocation = {source: 'gps', label: null};
+  saveLocation(home, 'gps');
+  clearAlert();
   drawLine(home);
-
+  setMapLocationView(home, 16);
+  updateCompassLocationStatus();
 }
 
-function onLocationError(/* e */) {
-  const home = new L.LatLng(42.074481, -87.684267);
-  drawLine(home);
-  map.setView(home, 16);
-  displayAlert(`<b>We were unable to access geolocation services on your device.</b><br>
-    Please update your location permission settings or simply find your address using the search button on the upper left of the map.`);
+function onLocationError(e) {
+  setLocateButtonLoading(false);
+  if (!lastLocateUserInitiated) {
+    return;
+  }
+  if (e && e.code === 1) {
+    displayAlert(`<b>Location permission was denied.</b><br>
+      Enable location access in your browser settings to use GPS, or find your address using the search button or by dragging the marker.`);
+  } else {
+    displayAlert(`<b>We were unable to determine your location right now.</b><br>
+      Please try again, or find your address using the search button on the upper left of the map.`);
+  }
 }
 
-// Auto detect user location if supported
-map.on('locationfound', onLocationFound);
-map.on('locationerror', onLocationError);
-map.locate({setView: true, maxZoom: 16});
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+async function initLocation() {
+  let hasLocationAccess = false;
+  const saved = loadSavedLocation();
+  if (saved) {
+    const home = new L.LatLng(saved.lat, saved.lng);
+    locationSetByUser = true;
+    hasLocationAccess = true;
+    currentLocation = {source: saved.source, label: null};
+    drawLine(home);
+    setMapLocationView(home, 16);
+    updateCompassLocationStatus();
+  } else {
+    const ipLocation = await fetchIpLocation();
+    if (!locationSetByUser) {
+      if (ipLocation) {
+        const home = new L.LatLng(ipLocation.lat, ipLocation.lng);
+        currentLocation = {source: 'ip', label: ipLocation.label};
+        drawLine(home);
+        setMapLocationView(home, 11);
+        displayAlert(
+          `Showing an approximate location near <b>${escapeHtml(ipLocation.label)}</b>. <button type="button" class="btn btn-link p-0 align-baseline alert-link js-locate-trigger">Use My Location</button>, search for your address, or drag the marker for exact bearing.`,
+          'info'
+        );
+      } else {
+        const home = new L.LatLng(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng);
+        currentLocation = {source: 'default', label: DEFAULT_LOCATION.label};
+        drawLine(home);
+        setMapLocationView(home, 5);
+        displayAlert(
+          `Showing the default location (${DEFAULT_LOCATION.label}). <button type="button" class="btn btn-link p-0 align-baseline alert-link js-locate-trigger">Use My Location</button>, search for your address, or drag the marker to find your Qiblih.`,
+          'info'
+        );
+      }
+      updateCompassLocationStatus();
+    }
+  }
+
+  if (navigator.permissions && navigator.permissions.query) {
+    try {
+      const permissionStatus = await navigator.permissions.query({name: 'geolocation'});
+      if (permissionStatus.state === 'granted') {
+        hasLocationAccess = true;
+        requestLocation({userInitiated: false});
+      }
+    } catch {
+      // Ignore Permissions API errors on browsers that do not support it
+    }
+  }
+
+  return {hasLocationAccess};
+}
 
 const info = {
   _div: document.querySelector('#map-info')
@@ -149,6 +431,20 @@ info.update = function (stats, bearing, trueBearing, declination) {
 };
 info.update();
 
+map.on('locationfound', onLocationFound);
+map.on('locationerror', onLocationError);
+if (compassLocateBtn) {
+  compassLocateBtn.addEventListener('click', () => requestLocation({userInitiated: true}));
+}
+if (alertMessageEl) {
+  alertMessageEl.addEventListener('click', (e) => {
+    if (e.target.closest('.js-locate-trigger')) {
+      requestLocation({userInitiated: true});
+    }
+  });
+}
+const locationInitPromise = initLocation();
+
 
 // on mobile hide menu on click
 window.addEventListener('DOMContentLoaded', () => {
@@ -168,59 +464,197 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 // Show alert message above map / compass tabs
-function displayAlert(message) {
+function displayAlert(message, variant = 'warning') {
   document.querySelector('#alertMessage').innerHTML = [
-    '<div class="alert alert-warning alert-dismissible" role="alert">',
+    `<div class="alert alert-${variant} alert-dismissible" role="alert">`,
     `   <div>${message}</div>`,
     '   <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>',
     '</div>'
   ].join('');
+}
 
-};
+function clearAlert() {
+  document.querySelector('#alertMessage').innerHTML = '';
+}
 
 // Reload map tiles. Need to do this after the map has been hidden
 function reloadMap() {
   map.invalidateSize();
-};
+  if (needsMapRevealSync && currentHomeLatLng) {
+    map.setView(currentHomeLatLng, currentMapZoom, {animate: false});
+    needsMapRevealSync = false;
+  }
+}
 
 // Compass stuff
 const compassCircle = document.querySelector('.compass-circle');
 const compassBtn = document.querySelector('#compass-tab');
 const mapBtn = document.querySelector('#map-tab');
+const compassDetailsEl = document.querySelector('#compassDetails');
 const triangle = document.querySelector('.triangle');
 let magneticBearing;
-const isIOS = (
-  navigator.userAgent.match(/(iPod|iPhone|iPad)/) &&
-  navigator.userAgent.match(/AppleWebKit/)
+const requiresCompassPermission = (
+  typeof DeviceOrientationEvent !== 'undefined' &&
+  typeof DeviceOrientationEvent.requestPermission === 'function'
 );
 
-function initCompass() {
-  compassBtn.addEventListener('click', startCompass);
-  mapBtn.addEventListener('click', reloadMap);
+function renderEnableCompassPrompt() {
+  if (!compassDetailsEl || compassStarted || !requiresCompassPermission) {
+    return;
+  }
+  compassDetailsEl.innerHTML = '<button type="button" class="btn btn-sm btn-primary" id="enable-compass-btn">Enable Compass</button>';
+  const enableBtn = compassDetailsEl.querySelector('#enable-compass-btn');
+  if (enableBtn) {
+    enableBtn.addEventListener('click', () => startCompass({fromUserGesture: true}));
+  }
 }
 
-function startCompass() {
-  if (isIOS) {
-    console.log('is IOS');
-    DeviceOrientationEvent.requestPermission()
-      .then((response) => {
-        if (response === 'granted') {
-          window.addEventListener('deviceorientation', compHandler, true);
-        } else {
-          alert('The requested permission must be allowed for the compass to function.');
-        }
-      })
-      .catch(() => alert('DeviceOrientation not supported'));
-  } else {
-    window.addEventListener('deviceorientationabsolute', compHandler, true);
+function showTabProgrammatically(tabButton, tabName) {
+  pendingProgrammaticTab = tabName;
+  Tab.getOrCreateInstance(tabButton).show();
+}
+
+const isAppleTouch = (
+  /iP(ad|hone|od)/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+);
+
+function attachCompassListeners(eventType) {
+  if (compassStarted) {
+    return;
+  }
+  compassStarted = true;
+  if (compassDetailsEl && compassDetailsEl.querySelector('#enable-compass-btn')) {
+    compassDetailsEl.innerHTML = '';
+  }
+  window.addEventListener(eventType, compHandler, true);
+  if (eventType === 'deviceorientationabsolute' && !compassCalibrationBound) {
+    compassCalibrationBound = true;
     window.addEventListener('compassneedscalibration', function () {
-      alert('Compass needs calibrating! Wave your device in a figure-eight motion');
+      displayAlert('Compass needs calibrating. Move your device in a figure-eight motion.', 'info');
     });
   }
 }
 
+function probeDeviceCompass(timeoutMs = 1500) {
+  if (typeof window.DeviceOrientationEvent === 'undefined') {
+    return Promise.resolve({available: false});
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const handle = (eventType, e) => {
+      const hasWebkit = typeof e.webkitCompassHeading === 'number' && Number.isFinite(e.webkitCompassHeading);
+      const hasAlpha = typeof e.alpha === 'number' && Number.isFinite(e.alpha);
+      if (hasWebkit || hasAlpha) {
+        finish({available: true, eventType, event: e});
+      }
+    };
+
+    const onAbsolute = (e) => handle('deviceorientationabsolute', e);
+    const onRelative = (e) => handle('deviceorientation', e);
+
+    const cleanup = (timeoutId) => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener('deviceorientationabsolute', onAbsolute, true);
+      window.removeEventListener('deviceorientation', onRelative, true);
+    };
+
+    window.addEventListener('deviceorientationabsolute', onAbsolute, true);
+    window.addEventListener('deviceorientation', onRelative, true);
+    const timeoutId = window.setTimeout(() => finish({available: false}), timeoutMs);
+
+    function finish(result) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup(timeoutId);
+      resolve(result);
+    }
+  });
+}
+
+function startCompass({fromUserGesture = false} = {}) {
+  if (compassStarted) {
+    return;
+  }
+  if (requiresCompassPermission) {
+    if (!fromUserGesture) {
+      renderEnableCompassPrompt();
+      return;
+    }
+    DeviceOrientationEvent.requestPermission()
+      .then((response) => {
+        if (response === 'granted') {
+          attachCompassListeners(isAppleTouch ? 'deviceorientation' : 'deviceorientationabsolute');
+        } else {
+          displayAlert('Compass permission is needed for the live compass needle to function.', 'warning');
+        }
+      })
+      .catch(() => displayAlert('DeviceOrientation is not supported on this device.', 'warning'));
+  } else {
+    attachCompassListeners('deviceorientationabsolute');
+  }
+}
+
+async function initTabs(locationPromise) {
+  compassBtn.addEventListener('click', () => startCompass({fromUserGesture: true}));
+  compassBtn.addEventListener('shown.bs.tab', () => {
+    if (pendingProgrammaticTab === 'compass') {
+      pendingProgrammaticTab = null;
+    } else {
+      userChoseTab = true;
+      saveActiveTab('compass');
+    }
+    if (!compassStarted) {
+      startCompass({fromUserGesture: false});
+    }
+  });
+  mapBtn.addEventListener('shown.bs.tab', () => {
+    if (pendingProgrammaticTab === 'map') {
+      pendingProgrammaticTab = null;
+    } else {
+      userChoseTab = true;
+      saveActiveTab('map');
+    }
+    reloadMap();
+  });
+
+  const savedTab = loadSavedTab();
+  if (savedTab === 'compass') {
+    showTabProgrammatically(compassBtn, 'compass');
+    if (!requiresCompassPermission) {
+      startCompass({fromUserGesture: false});
+    } else {
+      const probe = await probeDeviceCompass(500);
+      if (probe.available) {
+        attachCompassListeners(probe.eventType);
+        compHandler(probe.event);
+      } else if (!compassStarted) {
+        renderEnableCompassPrompt();
+      }
+    }
+    return;
+  }
+  if (savedTab === 'map') {
+    return;
+  }
+
+  const [locationInfo, probe] = await Promise.all([locationPromise, probeDeviceCompass(1500)]);
+  if (!userChoseTab && locationInfo.hasLocationAccess && probe.available) {
+    showTabProgrammatically(compassBtn, 'compass');
+    attachCompassListeners(probe.eventType);
+    compHandler(probe.event);
+  }
+}
+
 function compHandler(e) {
-  magneticBearing = Math.round(e.webkitCompassHeading ?? Math.abs(e.alpha - 360));
+  const rawHeading = e.webkitCompassHeading ?? (typeof e.alpha === 'number' ? 360 - e.alpha : null);
+  if (!Number.isFinite(rawHeading)) {
+    return;
+  }
+  magneticBearing = ((Math.round(rawHeading) % 360) + 360) % 360;
   const relativeBearing = (360 + targetBearing - magneticBearing) % 360;
   compassCircle.style.transform = `translate(-50%, -50%) rotate(${relativeBearing}deg)`;
 
@@ -238,7 +672,7 @@ function compHandler(e) {
     }
   }
 
-  document.querySelector('#compassDetails').innerHTML = `<p>Current Magnetic Bearing: ${magneticBearing}° ${accurangeString} <br> Intended Bearing to Bahjí: ${targetBearing}°</p>`;
+  compassDetailsEl.innerHTML = `<p>Current Magnetic Bearing: ${magneticBearing}° ${accurangeString} <br> Intended Bearing to Bahjí: ${targetBearing}°</p>`;
 }
 
-initCompass();
+initTabs(locationInitPromise);

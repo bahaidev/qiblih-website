@@ -35,6 +35,41 @@ body {
     color: rgba(255,255,255,.5)!important;
     text-decoration: underline;
 }
+.leaflet-control-locate a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    color: #333;
+}
+
+.leaflet-control-locate a svg {
+    width: 18px;
+    height: 18px;
+}
+
+.leaflet-control-locate a.is-locating svg {
+    opacity: 0.55;
+    animation: locate-pulse 1s ease-in-out infinite;
+}
+
+@keyframes locate-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+
+.alert .js-locate-trigger {
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.ios-share-icon {
+    width: 1.1em;
+    height: 1.1em;
+    vertical-align: -0.15em;
+}
+
 #map {
     height: 30rem;
     border: solid 1px #7a736b

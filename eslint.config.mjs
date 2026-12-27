@@ -3,7 +3,7 @@ import globals from 'globals'
 
 export default [
   {
-    ignores: ['public/js/qiblih.js', 'public/assets']
+    ignores: ['public']
   },
   js.configs.recommended,
   {
@@ -27,6 +27,22 @@ export default [
       'prefer-template': ['error'],
       'space-infix-ops': ['error'],
       'template-curly-spacing': ['error', 'never']
+    }
+  },
+  {
+    files: ['src/sw.js'],
+    languageOptions: {
+      globals: {
+        ...globals.serviceworker
+      }
+    }
+  },
+  {
+    files: ['netlify/edge-functions/**/*.js'],
+    languageOptions: {
+      globals: {
+        ...globals.browser
+      }
     }
   },
   {

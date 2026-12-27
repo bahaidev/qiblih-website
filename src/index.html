@@ -11,12 +11,16 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png?v=2">
   <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png?v=2">
-  <link rel="manifest" href="/images/site.webmanifest?v=2">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="mask-icon" href="/images/safari-pinned-tab.svg?v=2" color="#768072">
   <link rel="shortcut icon" href="/images/favicon.ico?v=2">
   <meta name="msapplication-TileColor" content="#2b5797">
   <meta name="msapplication-config" content="/images/browserconfig.xml?v=2">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#7a736b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Qiblih">
 
   <title>Qiblih.com - Find the direction to Bahji</title>
 
@@ -42,7 +46,7 @@
         aria-controls="navbarResponsive" aria-expanded="false" aria-label="Toggle navigation"><span
           class="navbar-toggler-icon"></span></button>
       <div class="collapse navbar-collapse" id="navbarResponsive">
-        <ul class="navbar-nav ms-auto">
+        <ul class="navbar-nav ms-auto align-items-lg-center">
           <li class="nav-item">
             <a class="nav-link" href="#about">About</a>
           </li>
@@ -54,6 +58,9 @@
           </li>
           <li class="nav-item">
             <a class="nav-link" href="#contact">Contact</a>
+          </li>
+          <li class="nav-item d-none ms-lg-2 mt-2 mt-lg-0" id="install-app-item">
+            <button type="button" class="btn btn-sm btn-outline-light" id="install-app-btn">Install App</button>
           </li>
         </ul>
       </div>
@@ -95,6 +102,9 @@
 
   <section id="direction">
     <div class="container">
+      <div class="row">
+        <div class="col-lg-8 mx-auto" id="pwaBanner"></div>
+      </div>
       <div class="row">
         <div class="col-lg-8 mx-auto" id="alertMessage">
 
@@ -141,6 +151,10 @@
                 </div>
               </div>
               <div class="mt-4 text-center" id="compassDetails"></div>
+              <div class="mt-2 text-center text-muted small" id="compassLocationStatus"></div>
+              <div class="mt-3 text-center">
+                <button type="button" class="btn btn-sm btn-outline-primary js-locate-trigger" id="compass-locate-btn">Use My Location</button>
+              </div>
             </div>
           </div>
         </div>
@@ -270,6 +284,37 @@
     </div>
     <!-- /.container -->
   </footer>
+
+  <!-- iOS Install Instructions Modal -->
+  <div class="modal fade" id="iosInstallModal" tabindex="-1" aria-labelledby="iosInstallModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="iosInstallModalLabel">Install Qiblih on iOS</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p>Add Qiblih to your Home Screen for quick access and offline use:</p>
+          <ol class="mb-0">
+            <li class="mb-2">
+              Tap the <strong>Share</strong> icon
+              <svg class="ios-share-icon mx-1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="M8 7l4-4 4 4" />
+                <path d="M6 12H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1" />
+              </svg>
+              in Safari's toolbar.
+            </li>
+            <li>Scroll down and tap <strong>"Add to Home Screen"</strong>, then tap <strong>Add</strong>.</li>
+          </ol>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Got it</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Custom JavaScript for this theme -->
   <script type="module" src="./js/qiblih.js"></script>
